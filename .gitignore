@@ -37,3 +37,7 @@ Thumbs.db
 # Runtime log files (keep logs folder structure via .gitkeep)
 **/logs/*.log
 *.log
+
+# Local course notes & assignment files (kept locally, not pushed)
+1-UDP-PROJECTS-PLAN.md
+2-CN-PROJECTS.pdf

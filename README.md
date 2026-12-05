@@ -1,41 +1,115 @@
-# Reliable File Transfer over UDP (Java)
+<div align="center">
 
-A modular Java/Maven project suite built for the **Computer Networks** course to study, implement, and compare plain UDP against application-layer reliable file transfer protocols (**Stop-and-Wait ARQ** and **Go-Back-N Sliding Window**), accompanied by a custom bidirectional **UDP Network Proxy** for controlled loss, delay, jitter, duplication, and 1-bit corruption experiments.
+# Reliable File Transfer over UDP
 
-> Zero third-party runtime dependencies — implemented purely with the Java Standard Library (`DatagramSocket`, `DatagramPacket`, `ByteBuffer`, `CRC32`, `MessageDigest`).
+**Plain UDP · Stop-and-Wait ARQ · Go-Back-N Sliding Window · Bidirectional UDP Fault Proxy**
+
+![Java](https://img.shields.io/badge/Java-21%2B-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)
+![Maven](https://img.shields.io/badge/Maven-3.9%2B-C71A36?style=for-the-badge&logo=apachemaven&logoColor=white)
+![Dependencies](https://img.shields.io/badge/Runtime_Dependencies-Zero_(Pure_Stdlib)-2EA043?style=for-the-badge)
+![Protocol](https://img.shields.io/badge/Header-24B_Binary_%7C_CRC32_%7C_SHA--256-0969DA?style=for-the-badge)
+![Wireshark](https://img.shields.io/badge/Packet_Analysis-Wireshark-1679A7?style=for-the-badge&logo=wireshark&logoColor=white)
+
+*A modular Java suite implementing and comparing unreliable UDP against custom application-layer reliable transport protocols — complete with a live packet-loss, delay, jitter, duplication, and 1-bit corruption simulator.*
+
+</div>
 
 ---
 
-## 1. Project Purpose & Overview
+## Table of Contents
 
-Ordinary UDP is connectionless and offers no delivery, ordering, or duplication guarantees. This repository isolates three progressive implementations plus a live network fault-injection proxy so each mechanism can be observed, captured in Wireshark, and measured under identical conditions (`0%`, `5%`, and `10%` artificial packet loss):
-
-1. **`UDP-default` (Baseline — Plain UDP):** Unreliable text messaging and raw file chunk streaming with intentionally **no** ACKs, sequence numbers, timeouts, or retransmissions — demonstrating silent packet loss and lack of ordering guarantees.
-2. **`UDP-stop-and-wait` (Stop-and-Wait ARQ, `W = 1`):** Reliable file transfer allowing at most one unacknowledged packet in flight, using a custom 24-byte binary header, `CRC32`, instant `NACK`, `DATA | FIN` piggybacking, two-tier retry/restart recovery, multi-session receiver multiplexing, and end-to-end `SHA-256` verification.
-3. **`UDP-sliding-window` (Go-Back-N Sliding Window, `W > 1`):** Pipelined reliable file transfer built on the exact same 24-byte header, activating the 16-bit `WindowSize` field for TCP-style flow control (`effectiveWindow = min(senderWindow, receiverWindow)`), cumulative ACKs, single base timer, and Go-Back-N window retransmission.
-4. **`UDP-network-proxy` (Bidirectional Network Simulator):** A lightweight two-socket UDP bridge (`5001 <-> 5000`) that injects live configurable `loss`, `delay`, `jitter`, `duplicate`, and 1-bit `corrupt` faults on both data and ACK directions without modifying sender or receiver code.
+- [Project Purpose](#project-purpose)
+- [System Architecture](#system-architecture)
+- [Tech Stack & APIs Used](#tech-stack--apis-used)
+- [Protocol Comparison](#protocol-comparison)
+- [Custom 24-Byte Binary Header](#custom-24-byte-binary-header)
+- [How the Protocols Work (Visual Flow)](#how-the-protocols-work-visual-flow)
+- [Repository Structure](#repository-structure)
+- [Setup & Running](#setup--running)
+- [Fault-Injection Testing (UDP Proxy)](#fault-injection-testing-udp-proxy)
+- [Testing Across Two Computers (LAN)](#testing-across-two-computers-lan)
+- [Wireshark Capture Guide](#wireshark-capture-guide)
 
 ---
 
-## 2. Protocol Comparison at a Glance
+## Project Purpose
 
-| Feature | `UDP-default` | `UDP-stop-and-wait` | `UDP-sliding-window` (Go-Back-N) |
+Standard UDP is connectionless and provides no guarantees for delivery, ordering, duplicate suppression, or congestion/flow control. This project builds **three isolated transport implementations** plus a **bidirectional network fault proxy** so each reliability mechanism can be studied, verified in Wireshark, and benchmarked under identical controlled conditions (`0%`, `5%`, and `10%` packet loss):
+
+- **`UDP-default`** — Unreliable baseline (text messages & raw file streaming, intentionally without ACKs, sequence numbers, or retries) to demonstrate silent packet loss.
+- **`UDP-stop-and-wait`** — Reliable file transfer (`W = 1`) featuring a custom 24-byte header, `CRC32` + instant `NACK`, `DATA | FIN` piggybacking, two-tier retry/restart recovery, `FIN | ERR` abort, multi-session receiver multiplexing, and local `SHA-256` verification.
+- **`UDP-sliding-window`** — Pipelined **Go-Back-N** (`W > 1`) sharing the exact same 24-byte header with an active 16-bit `WindowSize` field for TCP-style flow control (`effectiveWindow = min(senderWindow, receiverWindow)`), cumulative ACKs, and window retransmission.
+- **`UDP-network-proxy`** — Live two-socket UDP bridge (`5001 <-> 5000`) simulating loss, latency, jitter/reordering, duplication, and 1-bit corruption on both `S->R` data and `R->S` ACK paths without changing sender/receiver code.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph SenderApp["Sender Module"]
+        OUT["outbox/\n(Source Files)"] --> S["Sender\n(Default / Stop-and-Wait / Go-Back-N)"]
+        SLOG["logs/sender.log"]
+        S -.-> SLOG
+    end
+
+    subgraph ProxyApp["UDP-network-proxy (Optional Fault Simulator)"]
+        P1["clientSocket\nPort 5001"] --> PR["NetworkRules\nloss · delay · jitter · dup · corrupt"]
+        PR --> P2["serverSocket\nEphemeral Port"]
+        P2 -. "ACK / NACK return path" .-> PR
+        PR -.-> P1
+        PLOG["logs/proxy-N.log\n(5 MB rotating)"]
+        PR -.-> PLOG
+    end
+
+    subgraph ReceiverApp["Receiver Module"]
+        R["Receiver\nPort 5000\n(Multi-Session by TransferId)"] --> PART["inbox/file.id.part\n(Temp Assembly)"]
+        PART -- "SHA-256 MATCH" --> IN["inbox/file\n(Verified File)"]
+        RLOG["logs/receiver.log"]
+        R -.-> RLOG
+    end
+
+    S -- "Direct (Port 5000) or via Proxy (Port 5001)" --> P1
+    P2 -- "UDP Datagrams (max 1048 B)" --> R
+    R -. "ACK / NACK / FIN|ACK" .-> P2
+```
+
+---
+
+## Tech Stack & APIs Used
+
+| Category | Technology / API | Role in Project |
+| --- | --- | --- |
+| **Language** | **Java 21+** | Core implementation across all 7 independent modules |
+| **Build Tool** | **Apache Maven 3.9+** | Independent module builds (`pom.xml`) and executable JAR packaging |
+| **Networking** | `java.net.DatagramSocket`, `DatagramPacket` | Connectionless UDP I/O, `SO_TIMEOUT` timers, ephemeral & bound ports |
+| **Binary Framing** | `java.nio.ByteBuffer` | Big-Endian 24-byte aligned binary header & `StartMetadata` serialization |
+| **Integrity** | `java.util.zip.CRC32`, `java.security.MessageDigest` | Per-datagram `CRC32` bit-error checks + end-to-end `SHA-256` file verification |
+| **Concurrency** | `ScheduledExecutorService`, `AtomicLong`, `volatile` | Non-blocking delayed/duplicated packet dispatch & thread-safe proxy statistics |
+| **File I/O** | `java.nio.file.Files`, `InputStream` / `OutputStream` | Constant-memory (`1 KB`) streaming chunk read/write & atomic `.part` promotion |
+| **Inspection & IDE** | **Wireshark**, **IntelliJ IDEA** | Live loopback/LAN packet capture & pre-configured multi-module run toolbar |
+
+---
+
+## Protocol Comparison
+
+| Capability | `UDP-default` | `UDP-stop-and-wait` | `UDP-sliding-window` (Go-Back-N) |
 | --- | --- | --- | --- |
-| **Framing** | Text prefix (`FILE_START:`, `FILE_DATA:`, `FILE_END`) | 24-byte binary header + `<= 1024 B` payload (`1048 B`) | Same 24-byte binary header + `<= 1024 B` payload (`1048 B`) |
-| **Window Size (`W`)** | None (unthrottled) | `1` | Configurable (default `8`, live `/window <N>`) + Flow Control |
-| **ACK Strategy** | None | Per-packet `ACK(seq)` | **Cumulative `ACK(k)`** (`<= k` confirmed) |
-| **Retransmission** | None | Single-packet timeout (`500 ms`) or instant `NACK` | Single `base` timer → resend `[base..last]` (**Go-Back-N**) |
-| **Recovery Policy** | None | `5` retries/packet + `2` full restarts + `FIN\|ERR` Abort | `5` retries/base + `2` full restarts + `FIN\|ERR` Abort |
-| **Packet Integrity** | OS UDP checksum only | Header + Payload **`CRC32`** + instant **`NACK`** | Header + Payload **`CRC32`** + instant **`NACK`** |
+| **Header / Framing** | Text prefix (`FILE_START:`, `FILE_DATA:`, `FILE_END`) | **24 B** binary header + `<= 1024 B` (`1048 B`) | **24 B** binary header + `<= 1024 B` (`1048 B`) |
+| **Window Size (`W`)** | Unthrottled | `1` | Configurable (default `8`, live `/window <N>`) + Flow Control |
+| **ACK Strategy** | None | Per-packet `ACK(seq)` | **Cumulative `ACK(k)`** (`<= k` confirmed at once) |
+| **Timeout & Retransmit** | None | Single packet (`500 ms`, `5` retries + `2` restarts) | Single `base` timer → resend `[base..last]` (**Go-Back-N**) |
+| **Bit-Error Detection** | OS UDP checksum only | Header + Payload **`CRC32`** + instant **`NACK`** | Header + Payload **`CRC32`** + instant **`NACK`** |
 | **File Integrity** | None | Local **`SHA-256`** check after immediate `FIN\|ACK` | Local **`SHA-256`** check after immediate `FIN\|ACK` |
 | **Concurrent Clients** | Single stream | Multi-session `Map<TransferId, TransferSession>` | Multi-session `Map<TransferId, TransferSession>` |
-| **Error Handling** | Centralized `exception/` | Centralized `exception/` (`ErrorCode`, `UDPException`) | Centralized `exception/` (`ErrorCode`, `UDPException`) |
+| **Idle & Abort Cleanup** | None | `FIN\|ERR` Abort + per-session `10 s` idle timeout | `FIN\|ERR` Abort + per-session `10 s` idle timeout |
+| **Exception Layer** | Centralized `exception/` | Centralized `exception/` (`ErrorCode`, `UDPException`) | Centralized `exception/` (`ErrorCode`, `UDPException`) |
 
 ---
 
-## 3. Custom 24-Byte Binary Header (Stop-and-Wait & Go-Back-N)
+## Custom 24-Byte Binary Header
 
-Both reliable protocols share a **24-byte, 64-bit aligned, Big-Endian** header (`24 + 1024 = 1048` bytes total datagram payload, divisible by 8 and well below the standard `1500`-byte Ethernet MTU):
+Shared by both **Stop-and-Wait** and **Go-Back-N** (64-bit aligned, Big-Endian; `24 B header + 1024 B chunk = 1048 B`, divisible by 8 and well below the `1500 B` Ethernet MTU):
 
 ```text
  0               1               2               3               4
@@ -56,30 +130,72 @@ Both reliable protocols share a **24-byte, 64-bit aligned, Big-Endian** header (
 +---------------------------------------------------------------+
 ```
 
-### Bitmask `Flags` (TCP-style 0/1 bits)
+### Bitmask `Flags` (TCP-Style 0/1 Bits)
 
-| Combination | Hex | Direction | Meaning |
+| Flag Combination | Hex | Direction | Purpose |
 | --- | --- | --- | --- |
-| `START` | `0x01` | S → R | Transfer initiation (`fileSize`, `totalDataPackets`, `32 B SHA-256`, `fileName`) |
+| `START` | `0x01` | S → R | Transfer metadata (`fileSize`, `totalDataPackets`, `32 B SHA-256`, `fileName`) |
 | `START \| ACK` | `0x09` | R → S | Transfer accepted (carries receiver's advertised `WindowSize` in Go-Back-N) |
 | `DATA` | `0x02` | S → R | Intermediate file segment (`1024 B`) |
-| `DATA \| FIN` | `0x06` | S → R | Final file segment + end-of-transfer (**piggybacking** — saves 1 packet & 1 RTT) |
-| `FIN` | `0x04` | S → R | End-of-transfer for empty (`0`-byte) files |
-| `ACK` | `0x08` | R → S | Packet acknowledgment (cumulative in Go-Back-N) |
+| `DATA \| FIN` | `0x06` | S → R | Final segment + finish (**piggybacking** — saves 1 packet & 1 RTT) |
+| `FIN` | `0x04` | S → R | Empty (`0 B`) file completion without `DATA` flag |
+| `ACK` | `0x08` | R → S | Segment acknowledgment (cumulative in Go-Back-N) |
 | `ACK \| ERR` | `0x18` | R → S | **`NACK`** — `CRC32` mismatch detected; triggers immediate retransmission |
-| `FIN \| ACK` | `0x0C` | R → S | Final packet acknowledged immediately (network decoupled from disk `SHA-256`) |
-| `FIN \| ERR` | `0x14` | S → R | **`Abort`** — sender canceled/interrupted transfer; receiver deletes `.part` immediately |
+| `FIN \| ACK` | `0x0C` | R → S | Immediate end-of-transfer ACK (network decoupled from local disk `SHA-256`) |
+| `FIN \| ERR` | `0x14` | S → R | **`Abort`** — sender canceled/interrupted transfer; deletes `.part` immediately |
 
-For full protocol details, see [`documentation/protocol-design.md`](documentation/protocol-design.md).
+See [`documentation/protocol-design.md`](documentation/protocol-design.md) for the complete specification.
 
 ---
 
-## 4. Repository & Package Structure
+## How the Protocols Work (Visual Flow)
 
-Each `sender`, `receiver`, and `proxy` directory is an **independent Maven project** with its own `pom.xml`, dedicated storage (`outbox/` or `inbox/`), and `logs/` directory:
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant P as Proxy / Network
+    participant R as Receiver
+
+    Note over S,R: Handshake & Flow Control Negotiation
+    S->>R: START (id, seq=0, win=8, fileName, fileSize, SHA-256)
+    R->>S: START|ACK (id, ack=0, win=16)
+
+    Note over S,R: Go-Back-N Pipelining & Cumulative ACK
+    S->>R: DATA (seq=1)
+    S->>P: DATA (seq=2)
+    P--xR: [DROP]
+    S->>R: DATA (seq=3)
+    R->>S: ACK (ack=1)
+    Note over R: seq=3 out-of-order -> discard, send cumulative ACK(1)
+    R->>S: ACK (ack=1)
+    Note over S: base=2 timer expires -> Go-Back-N resends [2..3]
+    S->>R: DATA (seq=2)
+    S->>R: DATA (seq=3)
+    R->>S: ACK (ack=2)
+    R->>S: ACK (ack=3)
+
+    Note over S,R: Bit Corruption (CRC32 + Instant NACK)
+    S->>P: DATA (seq=4)
+    P->>R: DATA (seq=4) [1 bit flipped]
+    Note over R: CRC32 mismatch -> send NACK immediately
+    R->>S: NACK (ACK|ERR, ack=4)
+    S->>R: DATA (seq=4) [clean]
+    R->>S: ACK (ack=4)
+
+    Note over S,R: Piggybacked Finish & Local SHA-256
+    S->>R: DATA|FIN (seq=N)
+    R->>S: FIN|ACK (ack=N)
+    Note over R: Flush .part -> SHA-256 MATCH -> move to inbox/file
+```
+
+---
+
+## Repository Structure
+
+Each application is an **independent Maven project** with isolated `outbox/` (files to send), `inbox/` (verified received files), and `logs/` directories:
 
 ```text
-UDP-PROJECTS/
+cn-reliable-udp-project/
 ├── UDP-default/
 │   ├── sender/                 # com.udpprojects.udpdefault.sender   (outbox/, logs/)
 │   └── receiver/               # com.udpprojects.udpdefault.receiver (inbox/, logs/)
@@ -89,149 +205,161 @@ UDP-PROJECTS/
 ├── UDP-sliding-window/
 │   ├── sender/                 # com.udpprojects.slidingwindow.sender   (outbox/, logs/)
 │   └── receiver/               # com.udpprojects.slidingwindow.receiver (inbox/, logs/)
-├── UDP-network-proxy/          # com.udpprojects.proxy                  (logs/ rotating 5 MB)
+├── UDP-network-proxy/          # com.udpprojects.proxy                  (logs/ 5 MB rotating)
 ├── documentation/
 │   ├── protocol-design.md      # 24-byte header spec & protocol rules
-│   ├── test-plan.md            # Test scenarios & measurement tables
-│   └── results/                # Wireshark captures (.pcapng), screenshots, logs
-├── .idea/runConfigurations/    # Pre-configured IntelliJ one-click run configs
-├── 1-UDP-PROJECTS-PLAN.md      # Staged development plan
-├── 2-CN-PROJECTS.pdf           # Course project specification
+│   ├── test-plan.md            # Test scenarios & comparison tables
+│   └── results/                # Wireshark captures (.pcapng) & evidence
+├── .idea/runConfigurations/    # 10 ready-to-click IntelliJ run configurations
 └── README.md
 ```
 
-### Standard Package Layout (Stop-and-Wait & Sliding Window)
-- `config/` — `UDPConfig` (CLI parsing & parameter validation)
-- `protocol/` — `PacketFlags`, `Packet`, `StartMetadata`, `PacketCodec`, `SlidingWindow` *(GBN sender)*
-- `network/` — `UDPSocketManager`, `ReceivedDatagram` *(receivers)*
-- `io/` — `HashUtil` (`SHA-256`), `FileAssembler` (`<file>.<transferId>.part` temp assembly)
-- `core/` — `StopAndWaitSender` / `StopAndWaitReceiver`, `GoBackNSender` / `GoBackNReceiver`, `TransferSession`
-- `exception/` — `ErrorCode`, `UDPException`, `CorruptPacketException`, `ExceptionHandler`
-- `logging/` — `UDPLogger` (timestamped console + file logs)
+<details>
+<summary><strong>Standard Layered Package Organization (Click to expand)</strong></summary>
 
----
-
-## 5. Prerequisites & Setup
-
-- **Java Development Kit (JDK):** Java **21** or newer (tested with JDK 21 & JDK 24/25)
-- **Apache Maven:** `3.9+` *(or IntelliJ IDEA bundled Maven)*
-- **IDE (recommended):** IntelliJ IDEA — opening the repository root automatically loads all 7 modules and 10 ready-to-run toolbar configurations
-- **Optional:** Wireshark (for packet capture and header inspection)
-
-### Verify Installation
-```bash
-java -version
-mvn -version
+```text
+src/main/java/com/udpprojects/<module>/<role>/
+├── Main.java          # Entry point, CLI argument parsing, interactive console & shutdown hook
+├── config/            # UDPConfig / ProxyConfig (immutable settings & validation)
+├── protocol/          # PacketFlags, Packet, StartMetadata, PacketCodec, SlidingWindow (GBN)
+├── network/           # UDPSocketManager, ReceivedDatagram (receivers)
+├── io/                # HashUtil (SHA-256), FileAssembler (.part assembly & verification)
+├── core/              # Sender, Receiver, TransferSession, UdpProxy, NetworkRules, ProxyStats
+├── exception/         # ErrorCode, UDPException, CorruptPacketException, ExceptionHandler
+└── logging/           # UDPLogger / ProxyLogger (timestamped console + file logs)
 ```
 
+</details>
+
 ---
 
-## 6. How to Build & Run
+## Setup & Running
 
-### Option A — IntelliJ IDEA (One-Click Toolbar)
-Open the root project folder in IntelliJ IDEA. The top toolbar includes pre-configured Run Configurations:
+### Prerequisites
+- **JDK 21+** (`java -version`)
+- **Apache Maven 3.9+** (`mvn -version`) or **IntelliJ IDEA** (bundled Maven)
+- **Wireshark** *(optional, for packet analysis)*
 
-| Run Configuration | Target / Port | Description |
+### Option 1 — IntelliJ IDEA (Recommended)
+Open the repository root in IntelliJ IDEA. All 7 modules and **10 toolbar Run Configurations** load automatically:
+
+<details>
+<summary><strong>View All 10 Pre-Configured Run Configurations</strong></summary>
+
+| Run Configuration | Default Target / Port | Description |
 | --- | --- | --- |
-| `00 - UDP Network Proxy` | Listen `5001` → `localhost:5000` | Fault-injection proxy |
+| `00 - UDP Network Proxy` | Listen `5001` → `localhost:5000` | Bidirectional fault-injection proxy |
 | `01 - UDP Default - Receiver` | Listen `5000` | Plain UDP receiver |
 | `01 - UDP Default - Sender` | `localhost:5000` | Plain UDP sender (direct) |
 | `01 - UDP Default - Sender (via Proxy 5001)` | `localhost:5001` | Plain UDP sender via Proxy |
 | `02 - Stop-and-Wait - Receiver` | Listen `5000` | Stop-and-Wait receiver |
 | `02 - Stop-and-Wait - Sender` | `localhost:5000` | Stop-and-Wait sender (direct) |
 | `02 - Stop-and-Wait - Sender (via Proxy 5001)` | `localhost:5001` | Stop-and-Wait sender via Proxy |
-| `03 - Sliding Window - Receiver` | Listen `5000` | Go-Back-N receiver (`advertisedWindow=16`) |
-| `03 - Sliding Window - Sender` | `localhost:5000` | Go-Back-N sender (`window=8`, direct) |
-| `03 - Sliding Window - Sender (via Proxy 5001)` | `localhost:5001` | Go-Back-N sender via Proxy |
+| `03 - Sliding Window - Receiver` | Listen `5000` (`win=16`) | Go-Back-N receiver |
+| `03 - Sliding Window - Sender` | `localhost:5000` (`win=8`) | Go-Back-N sender (direct) |
+| `03 - Sliding Window - Sender (via Proxy 5001)` | `localhost:5001` (`win=8`) | Go-Back-N sender via Proxy |
 
-### Option B — Command Line (Maven)
-Each module builds into an executable JAR independently:
+</details>
+
+### Option 2 — Build & Run from Terminal (Maven)
+
+<details>
+<summary><strong>View Maven Build & CLI Execution Commands</strong></summary>
 
 ```bash
-# Example: build & run Stop-and-Wait Receiver (port 5000)
-cd UDP-stop-and-wait/receiver
-mvn package
+# 1. UDP Default
+cd UDP-default/receiver && mvn package
+java -jar target/udp-default-receiver-1.0.0-SNAPSHOT.jar 5000
+
+cd UDP-default/sender && mvn package
+java -jar target/udp-default-sender-1.0.0-SNAPSHOT.jar localhost 5000
+
+# 2. UDP Stop-and-Wait (Sender args: [host] [port] [timeoutMs])
+cd UDP-stop-and-wait/receiver && mvn package
 java -jar target/udp-stop-and-wait-receiver-1.0.0-SNAPSHOT.jar 5000
 
-# Example: build & run Stop-and-Wait Sender (host, port, timeoutMs)
-cd UDP-stop-and-wait/sender
-mvn package
+cd UDP-stop-and-wait/sender && mvn package
 java -jar target/udp-stop-and-wait-sender-1.0.0-SNAPSHOT.jar localhost 5000 500
 
-# Example: build & run Go-Back-N Receiver (port, advertisedWindow)
-cd UDP-sliding-window/receiver
-mvn package
+# 3. UDP Sliding Window / Go-Back-N
+#    Receiver args: [port] [advertisedWindow]
+#    Sender args:   [host] [port] [windowSize] [timeoutMs]
+cd UDP-sliding-window/receiver && mvn package
 java -jar target/udp-sliding-window-receiver-1.0.0-SNAPSHOT.jar 5000 16
 
-# Example: build & run Go-Back-N Sender (host, port, windowSize, timeoutMs)
-cd UDP-sliding-window/sender
-mvn package
+cd UDP-sliding-window/sender && mvn package
 java -jar target/udp-sliding-window-sender-1.0.0-SNAPSHOT.jar localhost 5000 8 500
 
-# Example: build & run UDP Network Proxy (listenPort, targetHost, targetPort)
-cd UDP-network-proxy
-mvn package
+# 4. UDP Network Proxy (args: [listenPort] [targetHost] [targetPort])
+cd UDP-network-proxy && mvn package
 java -jar target/udp-network-proxy-1.0.0-SNAPSHOT.jar 5001 localhost 5000
 ```
 
-### Interactive Console Commands
+</details>
 
-- **Default Sender:** `<message>` (plain UTF-8 text), `/list`, `/file <filename>`, `/exit`
-- **Stop-and-Wait Sender:** `/list`, `/file <filename>`, `/exit`
-- **Go-Back-N Sender:** `/list`, `/window <1-65535>`, `/file <filename>`, `/exit`
-- **UDP Network Proxy:**
-  - `loss <0-100>` — drop percentage (e.g. `loss 5`, `loss 10`)
-  - `delay <ms>` — fixed latency in ms (e.g. `delay 20`)
-  - `jitter <ms>` — random extra delay in ms (simulates out-of-order delivery)
-  - `dup <0-100>` — packet duplication percentage
-  - `corrupt <0-100>` — 1-bit flip corruption percentage (tests `CRC32` + `NACK`)
-  - `verbose on|off` — toggle per-packet logs (turn `off` for large files)
-  - `rules` / `stats` / `reset` / `clear` / `exit`
+### Interactive Sender Commands
+Place source files inside `<module>/sender/outbox/`:
 
-> Place files to send in `<module>/sender/outbox/` (e.g. `UDP-stop-and-wait/sender/outbox/sample.pdf`). Received files are saved into `<module>/receiver/inbox/` only after verification completes.
+| Command | Available In | Action |
+| --- | --- | --- |
+| `<message>` | Default Sender | Send a plain UTF-8 text datagram |
+| `/list` | All Senders | List available files in `outbox/` |
+| `/file <filename>` | All Senders | Send a file from `outbox/` (or an absolute path) |
+| `/window <1-65535>` | Go-Back-N Sender | Change sender window size live (e.g. `/window 4`, `/window 16`) |
+| `/exit` | All Senders | Close cleanly |
 
 ---
 
-## 7. Running Controlled Fault-Injection Tests
+## Fault-Injection Testing (UDP Proxy)
 
-To test `10%` packet loss or `15%` 1-bit corruption on Stop-and-Wait or Go-Back-N:
+Run any protocol through **`UDP-network-proxy`** to test `0%`, `5%`, `10%` loss, latency, jitter, duplication, or `CRC32` + `NACK` corruption:
 
 1. Start **Receiver** (`port 5000`).
-2. Start **`00 - UDP Network Proxy`** (`5001 → localhost:5000`) and configure live rules:
+2. Start **`00 - UDP Network Proxy`** (`5001 → localhost:5000`) and apply live rules:
    ```text
    proxy> verbose off
    proxy> loss 10
    proxy> delay 20
+   proxy> corrupt 5
    ```
-   *(For 1-bit corruption testing, run `corrupt 15`.)*
-3. Start **Sender (via Proxy 5001)** and send a file from `outbox/`:
+3. Start **Sender (via Proxy 5001)** and transfer a file:
    ```text
    gbn> /file sample.bin
    ```
-4. Check Sender/Receiver logs for **transfer duration, effective throughput (`KB/s`), retransmissions, NACKs, duplicates, and `SHA-256 MATCH`**, and type `stats` in Proxy to inspect **observed packet loss (`%`)**.
+4. Inspect live stats in Proxy (`stats`), and check Sender/Receiver logs for **duration, effective throughput (`KB/s`), retransmissions, Go-Back-N events, NACKs, duplicates, and `SHA-256 MATCH`**.
+
+| Proxy Command | Effect |
+| --- | --- |
+| `loss <0-100>` | Drop percentage on both `S->R` and `R->S` packets |
+| `delay <ms>` | Fixed artificial latency (ms) |
+| `jitter <ms>` | Random extra delay (`0..jitter` ms) causing packet reordering |
+| `dup <0-100>` | Duplicate packet percentage |
+| `corrupt <0-100>` | Flip 1 random bit in packet payload/header (triggers `CRC32` + `NACK`) |
+| `verbose on\|off` | Toggle per-packet console logging (`off` recommended for large files) |
+| `rules` / `stats` / `reset` / `clear` / `exit` | Inspect/reset counters, clear console, or stop proxy |
 
 ---
 
-## 8. Running Across Two Different Computers (LAN)
+## Testing Across Two Computers (LAN)
 
-1. Find the Receiver computer's local IP address (e.g. `192.168.1.42`).
-2. On the **Receiver** computer, allow UDP port `5000` through the firewall and start Receiver:
+1. Find the Receiver machine's LAN IP (e.g. `192.168.1.42`) and allow UDP port `5000` through its firewall.
+2. Start **Receiver** on Computer B:
    ```bash
-   java -jar target/udp-sliding-window-receiver-1.0.0-SNAPSHOT.jar 5000
+   java -jar target/udp-sliding-window-receiver-1.0.0-SNAPSHOT.jar 5000 16
    ```
-3. On the **Sender** computer, pass the Receiver's IP address as the first argument:
+3. Start **Sender** on Computer A targeting Computer B's IP:
    ```bash
    java -jar target/udp-sliding-window-sender-1.0.0-SNAPSHOT.jar 192.168.1.42 5000 8 500
    ```
 
 ---
 
-## 9. Wireshark Packet Capture Guide
+## Wireshark Capture Guide
 
-- **Same computer (`localhost`):** Select **`Loopback: lo0`** (macOS) or **`Npcap Loopback Adapter`** (Windows).
-- **Two computers (LAN):** Select your active Wi-Fi (`en0`) or Ethernet interface.
-- **Display Filters:**
-  - Direct test: `udp.port == 5000`
-  - Via Proxy (observe dropped/delayed packets live): `udp.port == 5001 || udp.port == 5000`
+| Setup | Interface | Display Filter |
+| --- | --- | --- |
+| Local (`localhost`) direct | `Loopback: lo0` (macOS) / `Npcap Loopback` (Windows) | `udp.port == 5000` |
+| Local (`localhost`) via Proxy | `Loopback: lo0` (macOS) / `Npcap Loopback` (Windows) | `udp.port == 5001 \|\| udp.port == 5000` |
+| Two computers (LAN) | Active `Wi-Fi (en0)` / `Ethernet` | `udp.port == 5000` |
 
-Save `.pcapng` evidence captures into [`documentation/results/`](documentation/results/).
+Save `.pcapng` captures and screenshots under [`documentation/results/`](documentation/results/).
