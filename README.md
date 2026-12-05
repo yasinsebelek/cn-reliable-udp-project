@@ -36,9 +36,9 @@
 
 Standard UDP is connectionless and provides no guarantees for delivery, ordering, duplicate suppression, or congestion/flow control. This project builds **three isolated transport implementations** plus a **bidirectional network fault proxy** so each reliability mechanism can be studied, verified in Wireshark, and benchmarked under identical controlled conditions (`0%`, `5%`, and `10%` packet loss):
 
-- **`UDP-default`** — Unreliable baseline (text messages & raw file streaming, intentionally without ACKs, sequence numbers, or retries) to demonstrate silent packet loss.
-- **`UDP-stop-and-wait`** — Reliable file transfer (`W = 1`) featuring a custom 24-byte header, `CRC32` + instant `NACK`, `DATA | FIN` piggybacking, two-tier retry/restart recovery, `FIN | ERR` abort, multi-session receiver multiplexing, and local `SHA-256` verification.
-- **`UDP-sliding-window`** — Pipelined **Go-Back-N** (`W > 1`) sharing the exact same 24-byte header with an active 16-bit `WindowSize` field for TCP-style flow control (`effectiveWindow = min(senderWindow, receiverWindow)`), cumulative ACKs, and window retransmission.
+- **`UDP-default`** — Unreliable file-transfer baseline (raw `1024 B` file streaming, intentionally without ACKs, sequence numbers, CRC32, or retries) to demonstrate silent packet loss and corruption.
+- **`UDP-stop-and-wait`** — Reliable file transfer (`W = 1`) featuring a 24-byte binary header (without a window field), `CRC32` + instant `NACK`, `DATA | FIN` piggybacking, two-tier retry/restart recovery, `FIN | ERR` abort, multi-session receiver multiplexing, and local `SHA-256` verification.
+- **`UDP-sliding-window`** — Pipelined **Go-Back-N** (`W > 1`) using a 24-byte binary header with a 16-bit `WindowSize` field for TCP-style flow control (`effectiveWindow = min(senderWindow, receiverWindow)`), cumulative ACKs, and window retransmission.
 - **`UDP-network-proxy`** — Live two-socket UDP bridge (`5001 <-> 5000`) simulating loss, latency, jitter/reordering, duplication, and 1-bit corruption on both `S->R` data and `R->S` ACK paths without changing sender/receiver code.
 
 ---
@@ -95,12 +95,12 @@ flowchart LR
 
 | Capability | `UDP-default` | `UDP-stop-and-wait` | `UDP-sliding-window` (Go-Back-N) |
 | --- | --- | --- | --- |
-| **Header / Framing** | Text prefix (`FILE_START:`, `FILE_DATA:`, `FILE_END`) | **24 B** binary header + `<= 1024 B` (`1048 B`) | **24 B** binary header + `<= 1024 B` (`1048 B`) |
-| **Window Size (`W`)** | Unthrottled | `1` | Configurable (default `8`, live `/window <N>`) + Flow Control |
+| **Header / Framing** | Plain prefix (`FILE_START:`, `FILE_DATA:`, `FILE_END`) + `1024 B` chunk | **24 B** binary header (no window field) + `<= 1024 B` (`1048 B`) | **24 B** binary header (with `WindowSize`) + `<= 1024 B` (`1048 B`) |
+| **Window Size (`W`)** | Unthrottled (no window) | `1` (no window field in header) | Configurable (default `8`, live `/window <N>`) + Flow Control |
 | **ACK Strategy** | None | Per-packet `ACK(seq)` | **Cumulative `ACK(k)`** (`<= k` confirmed at once) |
 | **Timeout & Retransmit** | None | Single packet (`500 ms`, `5` retries + `2` restarts) | Single `base` timer → resend `[base..last]` (**Go-Back-N**) |
 | **Bit-Error Detection** | OS UDP checksum only | Header + Payload **`CRC32`** + instant **`NACK`** | Header + Payload **`CRC32`** + instant **`NACK`** |
-| **File Integrity** | None | Local **`SHA-256`** check after immediate `FIN\|ACK` | Local **`SHA-256`** check after immediate `FIN\|ACK` |
+| **File Integrity** | None (prints local `SHA-256` for comparison only) | Local **`SHA-256`** check after immediate `FIN\|ACK` | Local **`SHA-256`** check after immediate `FIN\|ACK` |
 | **Concurrent Clients** | Single stream | Multi-session `Map<TransferId, TransferSession>` | Multi-session `Map<TransferId, TransferSession>` |
 | **Idle & Abort Cleanup** | None | `FIN\|ERR` Abort + per-session `10 s` idle timeout | `FIN\|ERR` Abort + per-session `10 s` idle timeout |
 | **Exception Layer** | Centralized `exception/` | Centralized `exception/` (`ErrorCode`, `UDPException`) | Centralized `exception/` (`ErrorCode`, `UDPException`) |
@@ -109,25 +109,29 @@ flowchart LR
 
 ## Custom 24-Byte Binary Header
 
-Shared by both **Stop-and-Wait** and **Go-Back-N** (64-bit aligned, Big-Endian; `24 B header + 1024 B chunk = 1048 B`, divisible by 8 and well below the `1500 B` Ethernet MTU):
+Both **Stop-and-Wait** and **Go-Back-N** use a fixed **24-byte (64-bit aligned, Big-Endian) header** (`24 B header + 1024 B chunk = 1048 B`, divisible by 8 and well below the `1500 B` Ethernet MTU), differing only in bytes `15..19`:
+
+- **Stop-and-Wait (`UDP-stop-and-wait`):** No window field — bytes `15..19` are `5 B Reserved` (zeros).
+- **Sliding Window / Go-Back-N (`UDP-sliding-window`):** Uses bytes `15..16` for 16-bit `WindowSize` (flow control) and bytes `17..19` as `3 B Reserved` (zeros).
 
 ```text
- 0               1               2               3               4
-+---------------+---------------+---------------+---------------+
-|                    Transfer ID (4 B, int)                     |  0..3
-+---------------+---------------+---------------+---------------+
-|                  Sequence Number (4 B, int)                   |  4..7
-+---------------+---------------+---------------+---------------+
-|                    Ack Number (4 B, int)                      |  8..11
-+---------------+---------------+---------------+---------------+
-|  Flags (1 B)  |       Payload Length (2 B)    | WindowSize[hi]|  12..15
-+---------------+---------------+---------------+---------------+
-| WindowSize[lo]|             Reserved (3 B)                    |  16..19
-+---------------+---------------+---------------+---------------+
-|                      CRC32 (4 B, int)                         |  20..23
-+---------------+---------------+---------------+---------------+
-|                    Payload (0..1024 B)                        |  24..
-+---------------------------------------------------------------+
+Stop-and-Wait (24 B — No Window Field)          Sliding Window / Go-Back-N (24 B — With WindowSize)
+ 0       1       2       3       4               0       1       2       3       4
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|      Transfer ID (4 B)        |  0..3         |      Transfer ID (4 B)        |  0..3
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|    Sequence Number (4 B)      |  4..7         |    Sequence Number (4 B)      |  4..7
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|       Ack Number (4 B)        |  8..11        |       Ack Number (4 B)        |  8..11
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+| Flags |  PayloadLen   |Res[0] |  12..15       | Flags |  PayloadLen   |Win[hi]|  12..15
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|        Reserved[1..4] (4 B)   |  16..19       |Win[lo]|     Reserved (3 B)    |  16..19
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|         CRC32 (4 B)           |  20..23       |         CRC32 (4 B)           |  20..23
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|      Payload (0..1024 B)      |  24..         |      Payload (0..1024 B)      |  24..
++-------------------------------+               +-------------------------------+
 ```
 
 ### Bitmask `Flags` (TCP-Style 0/1 Bits)
@@ -221,10 +225,10 @@ cn-reliable-udp-project/
 src/main/java/com/udpprojects/<module>/<role>/
 ├── Main.java          # Entry point, CLI argument parsing, interactive console & shutdown hook
 ├── config/            # UDPConfig / ProxyConfig (immutable settings & validation)
-├── protocol/          # PacketFlags, Packet, StartMetadata, PacketCodec, SlidingWindow (GBN)
+├── protocol/          # Framing/Codec (plain prefix in Default; 24 B header + CRC32 in SAW/GBN; SlidingWindow in GBN)
 ├── network/           # UDPSocketManager, ReceivedDatagram (receivers)
-├── io/                # HashUtil (SHA-256), FileAssembler (.part assembly & verification)
-├── core/              # Sender, Receiver, TransferSession, UdpProxy, NetworkRules, ProxyStats
+├── io/                # HashUtil (SHA-256), FileAssembler (.part assembly in SAW/GBN)
+├── core/              # Default/StopAndWait/GoBackN Sender & Receiver, TransferSession, UdpProxy
 ├── exception/         # ErrorCode, UDPException, CorruptPacketException, ExceptionHandler
 └── logging/           # UDPLogger / ProxyLogger (timestamped console + file logs)
 ```
@@ -298,15 +302,14 @@ java -jar target/udp-network-proxy-1.0.0-SNAPSHOT.jar 5001 localhost 5000
 </details>
 
 ### Interactive Sender Commands
-Place source files inside `<module>/sender/outbox/`:
+All three senders share the same file-transfer CLI (place source files inside `<module>/sender/outbox/`):
 
 | Command | Available In | Action |
 | --- | --- | --- |
-| `<message>` | Default Sender | Send a plain UTF-8 text datagram |
-| `/list` | All Senders | List available files in `outbox/` |
-| `/file <filename>` | All Senders | Send a file from `outbox/` (or an absolute path) |
-| `/window <1-65535>` | Go-Back-N Sender | Change sender window size live (e.g. `/window 4`, `/window 16`) |
-| `/exit` | All Senders | Close cleanly |
+| `/list` | All Senders (`udp>`, `saw>`, `gbn>`) | List available files in `outbox/` |
+| `/file <filename>` | All Senders (`udp>`, `saw>`, `gbn>`) | Send a file from `outbox/` (or an absolute path) |
+| `/window <1-65535>` | Go-Back-N Sender (`gbn>`) | Change sender window size live (e.g. `/window 4`, `/window 16`) |
+| `/exit` | All Senders (`udp>`, `saw>`, `gbn>`) | Close cleanly |
 
 ---
 

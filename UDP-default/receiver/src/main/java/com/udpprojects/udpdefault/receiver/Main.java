@@ -1,7 +1,7 @@
 package com.udpprojects.udpdefault.receiver;
 
 import com.udpprojects.udpdefault.receiver.config.UDPConfig;
-import com.udpprojects.udpdefault.receiver.core.Receiver;
+import com.udpprojects.udpdefault.receiver.core.DefaultReceiver;
 import com.udpprojects.udpdefault.receiver.exception.ExceptionHandler;
 import com.udpprojects.udpdefault.receiver.exception.UDPException;
 import com.udpprojects.udpdefault.receiver.logging.UDPLogger;
@@ -22,15 +22,15 @@ public class Main {
 
         try (UDPLogger logger = new UDPLogger(config.getLogsDir(), "receiver.log");
              UDPSocketManager socketManager = new UDPSocketManager(config);
-             Receiver receiver = new Receiver(config, socketManager, logger)) {
+             DefaultReceiver receiver = new DefaultReceiver(config, socketManager, logger)) {
 
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                logger.info("UDP Receiver stopping...");
+                logger.info("UDP Default Receiver stopping...");
                 socketManager.close();
             }));
 
             logger.info(String.format(
-                    "UDP Default Receiver is listening on port %d (buffer=%d bytes, inbox=\"%s/\", log=\"%s\")",
+                    "UDP Default Receiver listening on port %d (plain unreliable UDP, buffer=%d bytes, inbox=\"%s/\", log=\"%s\")",
                     socketManager.getLocalPort(),
                     config.getBufferSize(),
                     config.getInboxDir(),
@@ -38,7 +38,7 @@ public class Main {
             ));
 
             receiver.startListening();
-            logger.info("UDP Receiver stopped.");
+            logger.info("UDP Default Receiver stopped.");
 
         } catch (UDPException | IOException e) {
             ExceptionHandler.handle(e, null);

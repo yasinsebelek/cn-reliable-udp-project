@@ -3,6 +3,8 @@ package com.udpprojects.udpdefault.receiver.network;
 import com.udpprojects.udpdefault.receiver.config.UDPConfig;
 import com.udpprojects.udpdefault.receiver.exception.ErrorCode;
 import com.udpprojects.udpdefault.receiver.exception.UDPException;
+import com.udpprojects.udpdefault.receiver.protocol.Packet;
+import com.udpprojects.udpdefault.receiver.protocol.PacketCodec;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -12,6 +14,7 @@ import java.net.SocketException;
 public class UDPSocketManager implements AutoCloseable {
 
     private final DatagramSocket socket;
+    private final byte[] receiveBuffer;
 
     public UDPSocketManager(UDPConfig config) throws UDPException {
         try {
@@ -23,14 +26,18 @@ public class UDPSocketManager implements AutoCloseable {
                     e
             );
         }
+        this.receiveBuffer = new byte[config.getBufferSize()];
     }
 
-    public void receive(DatagramPacket packet) throws UDPException {
+    public ReceivedDatagram receive() throws UDPException {
+        DatagramPacket datagram = new DatagramPacket(receiveBuffer, receiveBuffer.length);
         try {
-            socket.receive(packet);
+            socket.receive(datagram);
         } catch (IOException e) {
             throw new UDPException(ErrorCode.NETWORK_ERROR, "Failed to receive UDP packet: " + e.getMessage(), e);
         }
+        Packet packet = PacketCodec.decode(datagram.getData(), datagram.getOffset(), datagram.getLength());
+        return new ReceivedDatagram(packet, datagram.getSocketAddress());
     }
 
     public int getLocalPort() {

@@ -1,39 +1,44 @@
 # Protocol Design — Reliable File Transfer over UDP
 
-This protocol format is shared across **Stop-and-Wait** and **Sliding Window (Go-Back-N)** so both implementations can be compared under identical framing overhead.
+This document specifies the binary packet format and protocol rules for **Stop-and-Wait** and **Sliding Window (Go-Back-N)**. Both use a **24-byte (64-bit aligned) header** so they can be compared under identical framing overhead, while keeping `WindowSize` exclusively in Sliding Window.
 
 ## 1. Binary Packet Format (24-Byte 64-Bit Aligned Header, Big-Endian)
 
 Every UDP datagram carries a fixed **24-byte header** followed by a variable-length payload. With the default `1024`-byte data chunk, a full `DATA` datagram payload is **`24 + 1024 = 1048` bytes** (divisible by 8, well below the `1500`-byte Ethernet MTU).
 
+- **Stop-and-Wait (`UDP-stop-and-wait`):** No window field — bytes `15..19` are `5 B Reserved` (zeros).
+- **Sliding Window / Go-Back-N (`UDP-sliding-window`):** Uses bytes `15..16` for 16-bit `WindowSize` (flow control) and bytes `17..19` as `3 B Reserved` (zeros).
+
 ```text
- 0               1               2               3               4
-+---------------+---------------+---------------+---------------+
-|                    Transfer ID (4 B, int)                     |  0..3
-+---------------+---------------+---------------+---------------+
-|                  Sequence Number (4 B, int)                   |  4..7
-+---------------+---------------+---------------+---------------+
-|                    Ack Number (4 B, int)                      |  8..11
-+---------------+---------------+---------------+---------------+
-|  Flags (1 B)  |       Payload Length (2 B)    |  Reserved[0]  |  12..15
-+---------------+---------------+---------------+---------------+
-|                      Reserved[1..4] (4 B)                     |  16..19
-+---------------+---------------+---------------+---------------+
-|                      CRC32 (4 B, int)                         |  20..23
-+---------------+---------------+---------------+---------------+
-|                    Payload (0..1024 B)                        |  24..
-+---------------------------------------------------------------+
+Stop-and-Wait (24 B — No Window Field)          Sliding Window / Go-Back-N (24 B — With WindowSize)
+ 0       1       2       3       4               0       1       2       3       4
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|      Transfer ID (4 B)        |  0..3         |      Transfer ID (4 B)        |  0..3
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|    Sequence Number (4 B)      |  4..7         |    Sequence Number (4 B)      |  4..7
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|       Ack Number (4 B)        |  8..11        |       Ack Number (4 B)        |  8..11
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+| Flags |  PayloadLen   |Res[0] |  12..15       | Flags |  PayloadLen   |Win[hi]|  12..15
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|        Reserved[1..4] (4 B)   |  16..19       |Win[lo]|     Reserved (3 B)    |  16..19
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|         CRC32 (4 B)           |  20..23       |         CRC32 (4 B)           |  20..23
++-------+-------+-------+-------+               +-------+-------+-------+-------+
+|      Payload (0..1024 B)      |  24..         |      Payload (0..1024 B)      |  24..
++-------------------------------+               +-------------------------------+
 ```
 
 | Offset | Field | Size | Description |
 | --- | --- | --- | --- |
 | `0..3` | `TransferId` | 4 bytes (`int`) | Random ID unique per transfer; filters delayed packets from previous transfers |
-| `4..7` | `SeqNum` | 4 bytes (`int`) | Sender sequence number (`START = 0`, `DATA = 1..N`, `FIN = N+1`) |
+| `4..7` | `SeqNum` | 4 bytes (`int`) | Sender sequence number (`START = 0`, `DATA = 1..N`, `FIN = N+1` / `1` for empty file) |
 | `8..11` | `AckNum` | 4 bytes (`int`) | Receiver acknowledged sequence number |
 | `12` | `Flags` | 1 byte (bitmask) | TCP-style 0/1 bit flags (`START`, `DATA`, `FIN`, `ACK`, `ERR`) |
 | `13..14` | `PayloadLen` | 2 bytes (unsigned `short`) | Exact byte length of `Payload` (`0..65535`) |
-| `15..16` | `WindowSize` | 2 bytes (unsigned `short`) | Sender/Receiver advertised window size (`0` in Stop-and-Wait; active flow-control window in Go-Back-N) |
-| `17..19` | `Reserved` | 3 bytes | Zero-filled alignment/future-extension bytes (`HEADER_SIZE = 24`, `24 + 1024 = 1048`) |
+| `15..19` *(Stop-and-Wait)* | `Reserved` | 5 bytes | Zero-filled alignment bytes (Stop-and-Wait has **no** window field) |
+| `15..16` *(Go-Back-N)* | `WindowSize` | 2 bytes (unsigned `short`) | Sender/Receiver advertised flow-control window size (**Sliding Window only**) |
+| `17..19` *(Go-Back-N)* | `Reserved` | 3 bytes | Zero-filled alignment bytes (`HEADER_SIZE = 24`, `24 + 1024 = 1048`) |
 | `20..23` | `CRC32` | 4 bytes (`int`) | Integrity checksum computed over header bytes `[0..19]` + `Payload` |
 | `24..` | `Payload` | `PayloadLen` bytes | Type-dependent data |
 
@@ -45,7 +50,7 @@ Every UDP datagram carries a fixed **24-byte header** followed by a variable-len
 | `1` | `0x02` | `DATA` | File data segment |
 | `2` | `0x04` | `FIN` | End-of-transfer signal |
 | `3` | `0x08` | `ACK` | Receiver acknowledgment |
-| `4` | `0x10` | `ERR` | Integrity/transfer error (e.g. `FIN \| ACK \| ERR` on SHA-256 mismatch) |
+| `4` | `0x10` | `ERR` | Error/control flag (`ACK \| ERR` = `NACK` on `CRC32` mismatch; `FIN \| ERR` = `Abort`) |
 | `5..7` | — | Reserved | Always `0` |
 
 ### Packet Exchange Table (`DATA | FIN` Piggybacking)
@@ -75,11 +80,11 @@ Every UDP datagram carries a fixed **24-byte header** followed by a variable-len
 - **Sender:**
   - Sends `START (0)` → `DATA (1..N-1)` → `DATA | FIN (N)`, waiting for matching `ACK` within `SO_TIMEOUT` (`500 ms`).
   - Retransmits immediately on `NACK` (`ACK | ERR`) or after `SO_TIMEOUT`, up to `maxRetries = 5` per packet.
-  - If a packet still fails after `5` retries (or `SHA-256` fails), restarts the entire transfer from `START` with a fresh `transferId` up to `maxRestarts = 2` times before reporting failure and staying open for new commands.
+  - If a packet still fails after `5` retries, sends `FIN | ERR` abort and restarts the entire transfer from `START` with a fresh `transferId` up to `maxRestarts = 2` times before reporting failure and staying open for new commands.
 - **Receiver:**
   - Supports **multiple concurrent transfers** via `Map<Integer, TransferSession>` keyed by `TransferId` (multiplexing transfers from multiple senders or ports simultaneously without interference).
   - Writes each session to its own temporary `inbox/<filename>.<transferId>.part` and tracks per-session `expectedSeq`:
-    - `seq == expectedSeq`: write chunk, `expectedSeq++`, send `ACK(seq)` (or verify SHA-256 and send `FIN | ACK`).
+    - `seq == expectedSeq`: write chunk, `expectedSeq++`, send `ACK(seq)` (or on final packet, immediately send `FIN | ACK` and then verify `SHA-256` locally).
     - `seq < expectedSeq` (duplicate): do not write again, re-send `ACK(seq)`.
     - `seq > expectedSeq` (out-of-order): do not write, re-send last confirmed `ACK`.
   - Applies a per-session idle timeout (`10 s`): if one sender disconnects mid-transfer, only that session's `.part` is deleted while other active transfers continue uninterrupted.

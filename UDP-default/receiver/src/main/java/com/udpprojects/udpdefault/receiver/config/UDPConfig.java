@@ -8,7 +8,7 @@ import java.nio.file.Path;
 public final class UDPConfig {
 
     public static final int DEFAULT_RECEIVER_PORT = 5000;
-    public static final int DEFAULT_BUFFER_SIZE = 1024;
+    public static final int DEFAULT_BUFFER_SIZE = 2048;
     public static final Path DEFAULT_INBOX_DIR = Path.of("inbox");
     public static final Path DEFAULT_LOGS_DIR = Path.of("logs");
 

@@ -1,7 +1,5 @@
 package com.udpprojects.stopandwait.sender.protocol;
 
-import jdk.jfr.DataAmount;
-
 public final class Packet {
 
     private static final byte[] EMPTY_PAYLOAD = new byte[0];

@@ -3,48 +3,28 @@ package com.udpprojects.udpdefault.sender.core;
 import com.udpprojects.udpdefault.sender.config.UDPConfig;
 import com.udpprojects.udpdefault.sender.exception.ErrorCode;
 import com.udpprojects.udpdefault.sender.exception.UDPException;
+import com.udpprojects.udpdefault.sender.io.HashUtil;
 import com.udpprojects.udpdefault.sender.logging.UDPLogger;
 import com.udpprojects.udpdefault.sender.network.UDPSocketManager;
+import com.udpprojects.udpdefault.sender.protocol.PacketCodec;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.DatagramPacket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 
-public class Sender {
+public class DefaultSender {
 
     private final UDPConfig config;
     private final UDPSocketManager socketManager;
-    private final PacketBuilder packetBuilder;
     private final UDPLogger logger;
 
-    public Sender(
-            UDPConfig config,
-            UDPSocketManager socketManager,
-            PacketBuilder packetBuilder,
-            UDPLogger logger
-    ) {
+    public DefaultSender(UDPConfig config, UDPSocketManager socketManager, UDPLogger logger) {
         this.config = config;
         this.socketManager = socketManager;
-        this.packetBuilder = packetBuilder;
         this.logger = logger;
-    }
-
-    public void sendMessage(String message) throws UDPException {
-        DatagramPacket packet = packetBuilder.buildMessagePacket(message);
-        socketManager.send(packet);
-
-        logger.info(String.format(
-                "[SENT] localPort=%d -> %s:%d | %d bytes | message=\"%s\"",
-                socketManager.getLocalPort(),
-                packet.getAddress().getHostAddress(),
-                packet.getPort(),
-                packet.getLength(),
-                message
-        ));
     }
 
     public void sendFile(String fileNameOrPath) throws UDPException {
@@ -61,49 +41,56 @@ public class Sender {
             throw new UDPException(ErrorCode.FILE_IO_ERROR, "Failed to read file size: " + e.getMessage(), e);
         }
 
-        DatagramPacket startPacket = packetBuilder.buildFileStartPacket(fileName);
-        socketManager.send(startPacket);
-
         logger.info(String.format(
-                "[FILE START] localPort=%d -> %s:%d | file=\"%s\" (%d bytes)",
+                "[FILE START] localPort=%d -> %s:%d | file=\"%s\" (%d bytes, chunk=%d B, plain UDP)",
                 socketManager.getLocalPort(),
-                startPacket.getAddress().getHostAddress(),
-                startPacket.getPort(),
+                socketManager.getReceiverHostAddress(),
+                socketManager.getReceiverPort(),
                 fileName,
-                fileSize
+                fileSize,
+                config.getChunkSize()
         ));
 
-        byte[] chunkBuffer = new byte[packetBuilder.getMaxFileChunkSize()];
+        long startNanos = System.nanoTime();
+        socketManager.send(PacketCodec.encodeFileStart(fileName));
+
+        byte[] chunkBuffer = new byte[config.getChunkSize()];
         int dataPacketsSent = 0;
         long totalPayloadBytes = 0;
-        long startNanos = System.nanoTime();
 
         try (InputStream inputStream = Files.newInputStream(filePath)) {
             int bytesRead;
             while ((bytesRead = inputStream.read(chunkBuffer)) != -1) {
-                DatagramPacket dataPacket = packetBuilder.buildFileDataPacket(chunkBuffer, bytesRead);
-                socketManager.send(dataPacket);
+                socketManager.send(PacketCodec.encodeFileData(chunkBuffer, bytesRead));
                 dataPacketsSent++;
                 totalPayloadBytes += bytesRead;
             }
         } catch (IOException e) {
-            throw new UDPException(ErrorCode.FILE_IO_ERROR, "Failed while reading file '" + fileName + "': " + e.getMessage(), e);
+            throw new UDPException(
+                    ErrorCode.FILE_IO_ERROR,
+                    "Failed while reading file '" + fileName + "': " + e.getMessage(),
+                    e
+            );
         }
 
-        DatagramPacket endPacket = packetBuilder.buildFileEndPacket();
-        socketManager.send(endPacket);
-        long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
+        socketManager.send(PacketCodec.encodeFileEnd());
+
+        long elapsedNanos = Math.max(1L, System.nanoTime() - startNanos);
+        long durationMs = elapsedNanos / 1_000_000L;
+        double throughputKBps = (totalPayloadBytes / 1024.0) / (elapsedNanos / 1_000_000_000.0);
+        String sha256Hex = HashUtil.toHex(HashUtil.sha256(filePath));
 
         logger.info(String.format(
-                "[FILE SENT] localPort=%d -> %s:%d | file=\"%s\" (%d bytes) | dataPackets=%d | totalBytesSent=%d | duration=%d ms (no ACK / no retry)",
+                "[FILE SENT] localPort=%d -> %s:%d | file=\"%s\" (%d bytes) | dataPackets=%d | duration=%d ms | throughput=%.2f KB/s | localSha256=%s (no ACK / no retry)",
                 socketManager.getLocalPort(),
-                startPacket.getAddress().getHostAddress(),
-                startPacket.getPort(),
+                socketManager.getReceiverHostAddress(),
+                socketManager.getReceiverPort(),
                 fileName,
-                fileSize,
-                dataPacketsSent,
                 totalPayloadBytes,
-                durationMs
+                dataPacketsSent,
+                durationMs,
+                throughputKBps,
+                sha256Hex
         ));
     }
 

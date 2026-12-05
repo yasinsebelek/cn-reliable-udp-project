@@ -9,17 +9,17 @@ public final class UDPConfig {
 
     public static final String DEFAULT_RECEIVER_IP = "localhost";
     public static final int DEFAULT_RECEIVER_PORT = 5000;
-    public static final int DEFAULT_BUFFER_SIZE = 1024;
+    public static final int DEFAULT_CHUNK_SIZE = 1024;
     public static final Path DEFAULT_OUTBOX_DIR = Path.of("outbox");
     public static final Path DEFAULT_LOGS_DIR = Path.of("logs");
 
     private final String receiverIp;
     private final int receiverPort;
-    private final int bufferSize;
+    private final int chunkSize;
     private final Path outboxDir;
     private final Path logsDir;
 
-    public UDPConfig(String receiverIp, int receiverPort, int bufferSize, Path outboxDir, Path logsDir)
+    public UDPConfig(String receiverIp, int receiverPort, int chunkSize, Path outboxDir, Path logsDir)
             throws UDPException {
         if (receiverIp == null || receiverIp.isBlank()) {
             throw new UDPException(ErrorCode.INVALID_CONFIG, "Receiver IP cannot be blank.");
@@ -30,12 +30,12 @@ public final class UDPConfig {
                     "Receiver port must be between 1 and 65535: " + receiverPort
             );
         }
-        if (bufferSize <= 0) {
-            throw new UDPException(ErrorCode.INVALID_CONFIG, "Buffer size must be positive: " + bufferSize);
+        if (chunkSize <= 0 || chunkSize > 65000) {
+            throw new UDPException(ErrorCode.INVALID_CONFIG, "Chunk size must be between 1 and 65000: " + chunkSize);
         }
         this.receiverIp = receiverIp;
         this.receiverPort = receiverPort;
-        this.bufferSize = bufferSize;
+        this.chunkSize = chunkSize;
         this.outboxDir = outboxDir;
         this.logsDir = logsDir;
     }
@@ -55,7 +55,7 @@ public final class UDPConfig {
             port = parsePort(args[1]);
         }
 
-        return new UDPConfig(ip, port, DEFAULT_BUFFER_SIZE, DEFAULT_OUTBOX_DIR, DEFAULT_LOGS_DIR);
+        return new UDPConfig(ip, port, DEFAULT_CHUNK_SIZE, DEFAULT_OUTBOX_DIR, DEFAULT_LOGS_DIR);
     }
 
     private static int parsePort(String value) throws UDPException {
@@ -74,8 +74,8 @@ public final class UDPConfig {
         return receiverPort;
     }
 
-    public int getBufferSize() {
-        return bufferSize;
+    public int getChunkSize() {
+        return chunkSize;
     }
 
     public Path getOutboxDir() {
