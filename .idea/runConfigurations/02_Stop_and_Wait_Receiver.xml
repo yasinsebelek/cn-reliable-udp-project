@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="02 - Stop-and-Wait - Receiver" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.udpprojects.stopandwait.receiver.Main" />
+    <module name="UDP-stop-and-wait-receiver" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/UDP-stop-and-wait/receiver" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

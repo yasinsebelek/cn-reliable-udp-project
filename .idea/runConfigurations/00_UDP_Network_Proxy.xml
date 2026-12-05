@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="00 - UDP Network Proxy" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.udpprojects.proxy.Main" />
+    <module name="UDP-network-proxy" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/UDP-network-proxy" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

@@ -1,0 +1,21 @@
+# Build outputs
+target/
+out/
+*.class
+*.jar
+
+# IDE
+.idea/workspace.xml
+.idea/usage.statistics.xml
+.idea/shelf/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Received transfer files (keep inbox folder structure)
+**/inbox/*
+!**/inbox/.gitkeep
+
+# Runtime log files (keep logs folder structure)
+**/logs/*.log

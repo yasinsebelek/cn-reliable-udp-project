@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/UDP-PROJECTS.iml" filepath="$PROJECT_DIR$/.idea/UDP-PROJECTS.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-network-proxy/UDP-network-proxy.iml" filepath="$PROJECT_DIR$/UDP-network-proxy/UDP-network-proxy.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-default/receiver/UDP-default-receiver.iml" filepath="$PROJECT_DIR$/UDP-default/receiver/UDP-default-receiver.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-default/sender/UDP-default-sender.iml" filepath="$PROJECT_DIR$/UDP-default/sender/UDP-default-sender.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-sliding-window/receiver/UDP-sliding-window-receiver.iml" filepath="$PROJECT_DIR$/UDP-sliding-window/receiver/UDP-sliding-window-receiver.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-sliding-window/sender/UDP-sliding-window-sender.iml" filepath="$PROJECT_DIR$/UDP-sliding-window/sender/UDP-sliding-window-sender.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-stop-and-wait/receiver/UDP-stop-and-wait-receiver.iml" filepath="$PROJECT_DIR$/UDP-stop-and-wait/receiver/UDP-stop-and-wait-receiver.iml" />
+      <module fileurl="file://$PROJECT_DIR$/UDP-stop-and-wait/sender/UDP-stop-and-wait-sender.iml" filepath="$PROJECT_DIR$/UDP-stop-and-wait/sender/UDP-stop-and-wait-sender.iml" />
+    </modules>
+  </component>
+</project>

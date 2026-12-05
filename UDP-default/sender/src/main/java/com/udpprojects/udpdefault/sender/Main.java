@@ -1,0 +1,98 @@
+package com.udpprojects.udpdefault.sender;
+
+import com.udpprojects.udpdefault.sender.config.UDPConfig;
+import com.udpprojects.udpdefault.sender.core.PacketBuilder;
+import com.udpprojects.udpdefault.sender.core.Sender;
+import com.udpprojects.udpdefault.sender.exception.ExceptionHandler;
+import com.udpprojects.udpdefault.sender.exception.UDPException;
+import com.udpprojects.udpdefault.sender.logging.UDPLogger;
+import com.udpprojects.udpdefault.sender.network.UDPSocketManager;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Scanner;
+
+public class Main {
+
+    public static void main(String[] args) {
+        UDPConfig config;
+        try {
+            config = UDPConfig.fromArgs(args);
+        } catch (UDPException e) {
+            ExceptionHandler.handleStartup(e, "Usage: [host] [port]  (default: localhost 5000)");
+            return;
+        }
+
+        try (UDPLogger logger = new UDPLogger(config.getLogsDir(), "sender.log");
+             UDPSocketManager socketManager = new UDPSocketManager();
+             Scanner scanner = new Scanner(System.in)) {
+
+            PacketBuilder packetBuilder = new PacketBuilder(config);
+            Sender sender = new Sender(config, socketManager, packetBuilder, logger);
+
+            logger.info(String.format(
+                    "UDP Default Sender started (localPort=%d -> target=%s:%d, maxPayload=%d bytes, outbox=\"%s/\", log=\"%s\")",
+                    socketManager.getLocalPort(),
+                    config.getReceiverIp(),
+                    config.getReceiverPort(),
+                    config.getBufferSize(),
+                    config.getOutboxDir(),
+                    logger.getLogFilePath()
+            ));
+            System.out.println("Commands:");
+            System.out.println("  <message>          Send a UTF-8 text datagram");
+            System.out.println("  /file <filename>   Send a file from '" + config.getOutboxDir() + "/' (or a full path)");
+            System.out.println("  /list              List files in '" + config.getOutboxDir() + "/'");
+            System.out.println("  /exit              Quit");
+
+            while (true) {
+                System.out.print("> ");
+                if (!scanner.hasNextLine()) {
+                    break;
+                }
+
+                String input = scanner.nextLine().trim();
+                if (input.isEmpty()) {
+                    continue;
+                }
+                if (input.equalsIgnoreCase("/exit")) {
+                    logger.info("UDP Sender stopped by user.");
+                    break;
+                }
+
+                handleInput(input, sender, config, logger);
+            }
+
+        } catch (UDPException | IOException e) {
+            ExceptionHandler.handle(e, null);
+        }
+    }
+
+    private static void handleInput(String input, Sender sender, UDPConfig config, UDPLogger logger) {
+        try {
+            if (input.equalsIgnoreCase("/list")) {
+                List<String> files = sender.listOutboxFiles();
+                if (files.isEmpty()) {
+                    logger.info("Outbox '" + config.getOutboxDir() + "/' is empty.");
+                } else {
+                    logger.info("Outbox '" + config.getOutboxDir() + "/' files: " + String.join(", ", files));
+                }
+                return;
+            }
+
+            if (input.startsWith("/file ")) {
+                String fileName = input.substring("/file ".length()).trim();
+                if (fileName.isEmpty()) {
+                    logger.warn("Usage: /file <filename>");
+                    return;
+                }
+                sender.sendFile(fileName);
+                return;
+            }
+
+            sender.sendMessage(input);
+        } catch (UDPException e) {
+            ExceptionHandler.handle(e, logger);
+        }
+    }
+}

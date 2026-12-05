@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="01 - UDP Default - Receiver" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.udpprojects.udpdefault.receiver.Main" />
+    <module name="UDP-default-receiver" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/UDP-default/receiver" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

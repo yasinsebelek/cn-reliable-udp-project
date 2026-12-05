@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="03 - Sliding Window - Sender (via Proxy 5001)" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.udpprojects.slidingwindow.sender.Main" />
+    <module name="UDP-sliding-window-sender" />
+    <option name="PROGRAM_PARAMETERS" value="localhost 5001" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/UDP-sliding-window/sender" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

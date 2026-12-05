@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="03 - Sliding Window - Receiver" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.udpprojects.slidingwindow.receiver.Main" />
+    <module name="UDP-sliding-window-receiver" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/UDP-sliding-window/receiver" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>
