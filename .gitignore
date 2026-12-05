@@ -3,19 +3,37 @@ target/
 out/
 *.class
 *.jar
+*.war
 
-# IDE
+# IntelliJ IDEA (user-specific files ignored; shared modules & runConfigurations kept)
 .idea/workspace.xml
 .idea/usage.statistics.xml
 .idea/shelf/
+.idea/caches/
+.idea/dictionaries/
+.idea/httpRequests/
+.idea/tasks.xml
+.idea/dataSources/
+*.iws
 
-# OS
+# JVM crash logs
+hs_err_pid*
+replay_pid*
+
+# OS generated files
 .DS_Store
+._*
 Thumbs.db
 
-# Received transfer files (keep inbox folder structure)
+# Outgoing & received transfer files (keep empty folder structure via .gitkeep)
+**/outbox/*
+!**/outbox/.gitkeep
 **/inbox/*
 !**/inbox/.gitkeep
 
-# Runtime log files (keep logs folder structure)
+# Incomplete temporary transfer files
+*.part
+
+# Runtime log files (keep logs folder structure via .gitkeep)
 **/logs/*.log
+*.log
