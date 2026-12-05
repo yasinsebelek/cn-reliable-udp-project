@@ -95,7 +95,7 @@ flowchart LR
 
 | Capability | `UDP-default` | `UDP-stop-and-wait` | `UDP-sliding-window` (Go-Back-N) |
 | --- | --- | --- | --- |
-| **Header / Framing** | Plain prefix (`FILE_START:`, `FILE_DATA:`, `FILE_END`) + `1024 B` chunk | **24 B** binary header (no window field) + `<= 1024 B` (`1048 B`) | **24 B** binary header (with `WindowSize`) + `<= 1024 B` (`1048 B`) |
+| **Header / Framing** | **1 B** type tag (`0x01` START, `0x02` DATA, `0x03` END) + `1024 B` (`1025 B`) | **24 B** binary header (no window field) + `<= 1024 B` (`1048 B`) | **24 B** binary header (with `WindowSize`) + `<= 1024 B` (`1048 B`) |
 | **Window Size (`W`)** | Unthrottled (no window) | `1` (no window field in header) | Configurable (default `8`, live `/window <N>`) + Flow Control |
 | **ACK Strategy** | None | Per-packet `ACK(seq)` | **Cumulative `ACK(k)`** (`<= k` confirmed at once) |
 | **Timeout & Retransmit** | None | Single packet (`500 ms`, `5` retries + `2` restarts) | Single `base` timer → resend `[base..last]` (**Go-Back-N**) |
@@ -225,7 +225,7 @@ cn-reliable-udp-project/
 src/main/java/com/udpprojects/<module>/<role>/
 ├── Main.java          # Entry point, CLI argument parsing, interactive console & shutdown hook
 ├── config/            # UDPConfig / ProxyConfig (immutable settings & validation)
-├── protocol/          # Framing/Codec (plain prefix in Default; 24 B header + CRC32 in SAW/GBN; SlidingWindow in GBN)
+├── protocol/          # Framing/Codec (1 B tag in Default; 24 B header + CRC32 in SAW/GBN; SlidingWindow in GBN)
 ├── network/           # UDPSocketManager, ReceivedDatagram (receivers)
 ├── io/                # HashUtil (SHA-256), FileAssembler (.part assembly in SAW/GBN)
 ├── core/              # Default/StopAndWait/GoBackN Sender & Receiver, TransferSession, UdpProxy
