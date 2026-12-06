@@ -41,6 +41,12 @@ Thumbs.db
 # Local course notes & assignment files (kept locally, not pushed)
 1-UDP-PROJECTS-PLAN.md
 2-CN-PROJECTS.pdf
+
+# Large generated test files & local test evidence (kept locally, not pushed)
+test-files/
+*.pcapng
+documentation/results/*
+!documentation/results/.gitkeep
 /resimler/
 /test-files/
 
