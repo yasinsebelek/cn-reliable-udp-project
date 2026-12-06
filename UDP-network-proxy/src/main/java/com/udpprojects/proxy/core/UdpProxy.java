@@ -43,7 +43,7 @@ public class UdpProxy implements AutoCloseable {
         this.clientSocket = new DatagramSocket(config.getListenPort());
         this.serverSocket = new DatagramSocket();
         this.receiverAddress = new InetSocketAddress(config.getTargetHost(), config.getTargetPort());
-        this.scheduler = Executors.newScheduledThreadPool(2);
+        this.scheduler = Executors.newSingleThreadScheduledExecutor();
     }
 
     public void start() {
