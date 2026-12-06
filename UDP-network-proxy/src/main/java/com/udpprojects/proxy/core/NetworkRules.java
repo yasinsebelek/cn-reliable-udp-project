@@ -81,6 +81,14 @@ public class NetworkRules {
         this.verbose = verbose;
     }
 
+    public void reset() {
+        this.lossPercent = 0.0;
+        this.delayMs = 0;
+        this.jitterMs = 0;
+        this.duplicatePercent = 0.0;
+        this.corruptPercent = 0.0;
+    }
+
     public String summary() {
         return String.format(
                 Locale.US,

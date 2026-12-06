@@ -117,8 +117,15 @@ public class Main {
                 case "rules" -> logger.info("Active rules: " + rules.summary());
                 case "stats" -> logger.info("Stats: " + stats.summary());
                 case "reset" -> {
-                    stats.reset();
-                    logger.info("Stats reset: " + stats.summary());
+                    if (parts.length >= 2 && parts[1].equalsIgnoreCase("stats")) {
+                        stats.reset();
+                        logger.info("Stats reset: " + stats.summary());
+                    } else {
+                        rules.reset();
+                        stats.reset();
+                        logger.info("Rules reset: " + rules.summary());
+                        logger.info("Stats reset: " + stats.summary());
+                    }
                 }
                 case "clear", "cls" -> clearScreen(config, proxy, rules, stats);
                 case "help" -> printHelp();
@@ -163,7 +170,7 @@ public class Main {
         System.out.println("  verbose on|off  Toggle per-packet logging (turn off for huge files)");
         System.out.println("  rules           Show active rules");
         System.out.println("  stats           Show packet counters and observed loss %");
-        System.out.println("  reset           Reset packet counters");
+        System.out.println("  reset           Reset all rules (to 0) and packet counters ('reset stats' for counters only)");
         System.out.println("  clear           Clear console and show status + commands");
         System.out.println("  exit            Stop proxy");
     }
